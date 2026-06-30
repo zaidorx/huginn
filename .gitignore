@@ -1,0 +1,5 @@
+/target
+config.toml
+/data
+*.log
+/dist

@@ -1,0 +1,121 @@
+# Huginn configuration — copy to config.toml and edit.
+# The model backend is ANY OpenAI-compatible API.
+
+[model]
+# Base URL including the API version path (commonly ends in /v1).
+#   Local llama.cpp:            "http://localhost:8080/v1"
+#   OpenAI:                     "https://api.openai.com/v1"
+#   Anthropic (via /v1 proxy): your gateway URL
+base_url = "http://localhost:8080/v1"
+
+# Model id to request from the endpoint.
+model = "local-model"
+
+# Optional API key, sent as a Bearer token. Omit for keyless local servers.
+# Supports ${ENV_VAR} expansion so secrets stay out of the file:
+# api_key = "${OPENAI_API_KEY}"
+
+# Sampling.
+temperature = 0.2
+# Max output tokens per call. A coding agent writes whole files in one tool call,
+# so keep this generous — too small truncates a write mid-value into invalid JSON.
+max_tokens = 8192
+
+[agent]
+# Backstop on tool-call rounds per turn against a runaway model — NOT a budget for
+# normal work (real multi-file tasks need many rounds). 0 = unlimited; a stuck-loop
+# breaker still stops a wedged run either way.
+max_iterations = 200
+
+# Wall-clock cap (seconds) for a single run_command call.
+command_timeout_secs = 180
+
+# Run a language formatter (rustfmt/prettier/black/gofmt) on files after editing.
+format_on_edit = true
+
+# Enable LSP code-intelligence tools (lsp_diagnostics / hover / goto / references).
+# Language servers are spawned on demand from PATH: rust-analyzer (.rs),
+# typescript-language-server (.ts/.tsx/.js), pyright-langserver (.py), gopls (.go).
+# A missing server is reported clearly and only disables that language.
+lsp_enabled = true
+
+# Wait cap (seconds) for a language server request / first workspace load.
+# Keep generous: a cold rust-analyzer's first `cargo check` can be slow.
+lsp_timeout_secs = 120
+
+# When working a multi-phase plan (plan_create/plan_advance), commit the
+# workspace at each completed phase as a "huginn: <phase>" commit. Set false to
+# leave git history untouched (the plan still tracks phases, just no commits).
+plan_commit_per_phase = true
+
+# After a turn that changed files, run a critic over the diff: it ranks findings
+# P0-P3, auto-fixes the blocking ones (P0/P1) and surfaces the rest with a
+# ship/no-ship verdict. Needs a git workspace. Set false to skip the review pass.
+self_review = true
+
+# run_command safety policy — a deterministic classify (safe / dangerous / unknown)
+# fast-path, then per mode:
+#   "ask"       — safe read-only/build commands run automatically; unknown or
+#                 destructive commands need interactive approval (denied if headless).
+#   "judge"     — safe commands run; everything else is decided by an LLM safety
+#                 judge (no human needed). The autonomous mode — use this when
+#                 driving Huginn headlessly (e.g. from Muninn).
+#   "allowlist" — only safe commands run; everything else is blocked (headless-safe).
+#   "auto"      — run everything, no questions (trusted/sandboxed environments).
+command_policy = "ask"
+
+# Headless NATS worker (`huginn --worker`). Pulls coding jobs off a JetStream
+# work-queue, runs each under the `judge` policy, and publishes the result back
+# to the job's reply subject. This is how an orchestrator delegates "fix X in
+# myrepo" from your phone. Worker mode forces command_policy = "judge" regardless
+# of the above.
+[worker]
+# The NATS server (self-hosted JetStream).
+nats_url = "nats://localhost:4222"
+# Subject the work-queue consumes jobs from.
+subject = "huginn.tasks"
+# Durable JetStream stream + pull-consumer (a restarted worker resumes the queue).
+stream = "HUGINN_TASKS"
+consumer = "huginn-worker"
+# Base dir job workspaces resolve under. A job's `workspace` is joined to this and
+# refused if it escapes — the worker never operates on an arbitrary absolute path.
+workspaces_root = "/home/user/code"
+# Optional shared secret. If set, a job must carry a matching `token` or it's
+# rejected — guards the (currently auth-less) LAN NATS endpoint. Supports ${ENV}.
+# token = "${HUGINN_WORKER_TOKEN}"
+
+# ── External MCP servers (optional) ──────────────────────────────────────────
+# Each [[mcp_servers]] block connects one Model Context Protocol server and adds
+# its tools to the agent alongside the native ones (trust-by-config: you opt a
+# server in by listing it; each call still shows in the transcript + log). Native
+# tools win on a name clash. Two transports:
+#
+#   stdio — spawn a child process; JSON-RPC over stdin/stdout (the common case):
+# [[mcp_servers]]
+# name = "filesystem"
+# kind = "stdio"
+# command = "npx"
+# args = ["-y", "@modelcontextprotocol/server-filesystem", "/path/to/project"]
+# # env = { SOME_TOKEN = "..." }
+#
+#   http — POST JSON-RPC to a URL (incl. FastMCP streamable-http):
+# [[mcp_servers]]
+# name = "docs"
+# kind = "http"
+# url = "http://localhost:7780/rpc"
+# # headers = { "X-Client" = "huginn" }
+
+# ── Multi-agent delegation (optional) ─────────────────────────────────────────
+# The top-level agent gets a `delegate` tool to fan work out to subagents:
+# 'explore' (read-only research) and 'worker' (edits + commands). Children run
+# with a fresh context and report only their final answer back. See
+# docs/DESIGN-multiagent.md.
+# [agents]
+# enabled = true
+# max_concurrent = 2          # parallel children (local llama-server slots are few)
+# child_max_iterations = 40
+# # Cheaper/faster model for 'explore' children (optional):
+# # [agents.explore_model]
+# # base_url = "http://localhost:8081/v1"
+# # model = "small-model"
+# # max_tokens = 8192
